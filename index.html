@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Educational Circuit Simulator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #eef2f1;
+    --paper-line: #d3dcda;
+    --ink: #16233b;
+    --ink-soft: #4a5872;
+    --amber: #e2a73b;
+    --amber-deep: #8a5f14;
+    --teal: #2f8f82;
+    --teal-deep: #1a5750;
+    --rust: #b4533b;
+    --card: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background:
+      linear-gradient(var(--paper-line) 1px, transparent 1px) 0 0 / 100% 28px,
+      linear-gradient(90deg, var(--paper-line) 1px, transparent 1px) 0 0 / 28px 100%,
+      var(--paper);
+    color: var(--ink);
+    font-family: 'IBM Plex Sans', sans-serif;
+    padding: 32px 20px 60px;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header { margin-bottom: 28px; }
+  .eyebrow {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--teal-deep);
+    margin: 0 0 6px;
+  }
+  h1 { font-size: 28px; font-weight: 500; margin: 0 0 8px; }
+  .sub { color: var(--ink-soft); font-size: 15px; max-width: 560px; line-height: 1.6; margin: 0; }
+
+  .layout { display: grid; grid-template-columns: 1.3fr 1fr; gap: 24px; align-items: start; }
+  @media (max-width: 800px) { .layout { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--paper-line);
+    border-radius: 4px;
+    padding: 20px;
+  }
+
+  canvas { width: 100%; height: auto; display: block; }
+
+  .controls { margin-top: 18px; }
+  .row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .row label { font-size: 13px; color: var(--ink-soft); width: 90px; flex-shrink: 0; }
+  input[type="range"] { flex: 1; accent-color: var(--amber-deep); }
+  input[type="number"] {
+    width: 70px; padding: 4px 6px; border: 1px solid var(--paper-line);
+    border-radius: 3px; font-family: 'IBM Plex Mono', monospace; font-size: 13px;
+  }
+  .val { font-family: 'IBM Plex Mono', monospace; font-size: 13px; min-width: 56px; text-align: right; }
+
+  .resistor-list { border-top: 1px solid var(--paper-line); margin-top: 16px; padding-top: 14px; }
+  .resistor-row {
+    display: flex; align-items: center; gap: 10px; margin-bottom: 10px;
+    font-family: 'IBM Plex Mono', monospace; font-size: 13px;
+  }
+  .resistor-row .tag {
+    background: var(--teal); color: #fff; border-radius: 3px;
+    padding: 2px 6px; font-size: 12px; flex-shrink: 0;
+  }
+  .resistor-row input[type="range"] { flex: 1; }
+  .remove-btn {
+    background: none; border: 1px solid var(--paper-line); color: var(--rust);
+    border-radius: 3px; width: 24px; height: 24px; cursor: pointer; font-size: 14px;
+    line-height: 1; flex-shrink: 0;
+  }
+  .remove-btn:hover { background: #fbeae6; }
+
+  button.add-btn {
+    background: var(--ink); color: #fff; border: none; border-radius: 3px;
+    padding: 8px 14px; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px;
+    cursor: pointer; margin-top: 4px;
+  }
+  button.add-btn:hover { background: var(--ink-soft); }
+  button.add-btn:disabled { background: #b8bfc9; cursor: not-allowed; }
+
+  .formula-title {
+    font-family: 'IBM Plex Mono', monospace; font-size: 12px; letter-spacing: 0.06em;
+    text-transform: uppercase; color: var(--ink-soft); margin: 0 0 4px;
+  }
+  .formula-block { margin-bottom: 20px; }
+  .formula-block:last-child { margin-bottom: 0; }
+  .formula-eq {
+    font-family: 'IBM Plex Mono', monospace; font-size: 15px; line-height: 1.9;
+    background: var(--paper); border-radius: 3px; padding: 10px 12px;
+  }
+  .formula-note { font-size: 13px; color: var(--ink-soft); margin: 6px 0 0; line-height: 1.5; }
+  .num { color: var(--amber-deep); font-weight: 600; }
+  .result { color: var(--teal-deep); font-weight: 600; }
+
+  .power-row { display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; }
+  .power-row span:first-child { color: var(--ink-soft); }
+  .power-row span:last-child { font-family: 'IBM Plex Mono', monospace; color: var(--teal-deep); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <p class="eyebrow">Series circuit lab</p>
+    <h1>Educational circuit simulator</h1>
+    <p class="sub">Build a series circuit and watch the formulas solve themselves, one substituted number at a time.</p>
+  </header>
+
+  <div class="layout">
+    <div class="card">
+      <canvas id="circuit" width="640" height="300"></canvas>
+      <div class="controls">
+        <div class="row">
+          <label for="voltage">Source (V)</label>
+          <input type="range" id="voltage" min="1" max="24" step="0.5" value="9">
+          <span class="val" id="voltage-val">9 V</span>
+        </div>
+        <div class="resistor-list" id="resistor-list"></div>
+        <button class="add-btn" id="add-resistor">+ Add resistor</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="formula-block">
+        <p class="formula-title">Total resistance</p>
+        <div class="formula-eq" id="eq-rtotal"></div>
+        <p class="formula-note">Series resistors sit one after another in the loop, so the electrons fight through all of them &mdash; resistances simply add.</p>
+      </div>
+      <div class="formula-block">
+        <p class="formula-title">Current (Ohm's law)</p>
+        <div class="formula-eq" id="eq-current"></div>
+        <p class="formula-note">Same current flows through every point in a series loop &mdash; there's only one path, so nothing branches off.</p>
+      </div>
+      <div class="formula-block">
+        <p class="formula-title">Power dissipated per resistor</p>
+        <div id="power-list"></div>
+        <p class="formula-note">P = I&sup2;R &mdash; this is the energy each resistor converts to heat every second.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let resistors = [
+  { id: 1, ohms: 220 },
+  { id: 2, ohms: 330 },
+];
+let nextId = 3;
+const MAX_RESISTORS = 6;
+const MIN_RESISTORS = 1;
+
+const canvas = document.getElementById('circuit');
+const ctx = canvas.getContext('2d');
+const voltageSlider = document.getElementById('voltage');
+const voltageVal = document.getElementById('voltage-val');
+const resistorList = document.getElementById('resistor-list');
+const addBtn = document.getElementById('add-resistor');
+const eqRtotal = document.getElementById('eq-rtotal');
+const eqCurrent = document.getElementById('eq-current');
+const powerList = document.getElementById('power-list');
+
+let dotOffset = 0;
+
+function getV() { return parseFloat(voltageSlider.value); }
+function getRtotal() { return resistors.reduce((sum, r) => sum + r.ohms, 0); }
+function getCurrent() { return getV() / getRtotal(); }
+
+function fmt(n, d) { return Number(n.toFixed(d)); }
+
+function renderControls() {
+  resistorList.innerHTML = '';
+  resistors.forEach((r, i) => {
+    const row = document.createElement('div');
+    row.className = 'resistor-row';
+    row.innerHTML = `
+      <span class="tag">R${i + 1}</span>
+      <input type="range" min="10" max="2000" step="10" value="${r.ohms}" data-id="${r.id}">
+      <span class="val">${r.ohms} &Omega;</span>
+      <button class="remove-btn" data-id="${r.id}" ${resistors.length <= MIN_RESISTORS ? 'disabled' : ''}>&times;</button>
+    `;
+    resistorList.appendChild(row);
+  });
+
+  resistorList.querySelectorAll('input[type="range"]').forEach(input => {
+    input.addEventListener('input', e => {
+      const id = parseInt(e.target.dataset.id);
+      resistors.find(r => r.id === id).ohms = parseInt(e.target.value);
+      update();
+    });
+  });
+  resistorList.querySelectorAll('.remove-btn').forEach(btn => {
+    btn.addEventListener('click', e => {
+      if (resistors.length <= MIN_RESISTORS) return;
+      const id = parseInt(e.target.dataset.id);
+      resistors = resistors.filter(r => r.id !== id);
+      renderControls();
+      update();
+    });
+  });
+
+  addBtn.disabled = resistors.length >= MAX_RESISTORS;
+}
+
+function renderFormulas() {
+  const v = getV();
+  const rtotal = getRtotal();
+  const current = getCurrent();
+
+  const sumStr = resistors.map((r, i) => `<span class="num">${r.ohms}</span>`).join(' + ');
+  eqRtotal.innerHTML = `R_total = ${sumStr} = <span class="result">${fmt(rtotal, 0)} &Omega;</span>`;
+
+  eqCurrent.innerHTML = `I = V / R_total = <span class="num">${fmt(v, 1)}</span> / <span class="num">${fmt(rtotal, 0)}</span> = <span class="result">${fmt(current * 1000, 1)} mA</span>`;
+
+  powerList.innerHTML = resistors.map((r, i) => {
+    const p = current * current * r.ohms;
+    return `<div class="power-row"><span>P (R${i + 1}, ${r.ohms}&Omega;)</span><span>${fmt(p * 1000, 1)} mW</span></div>`;
+  }).join('');
+}
+
+function drawCircuit() {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const left = 90, right = w - 40, top = 60, bottom = h - 40;
+
+  ctx.strokeStyle = '#16233b';
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = 'round';
+
+  // battery gap on left wire
+  const battTop = (top + bottom) / 2 - 22;
+  const battBottom = (top + bottom) / 2 + 22;
+
+  ctx.beginPath();
+  ctx.moveTo(left, top);
+  ctx.lineTo(left, battTop);
+  ctx.moveTo(left, battBottom);
+  ctx.lineTo(left, bottom);
+  ctx.lineTo(right, bottom);
+  ctx.lineTo(right, top);
+  ctx.lineTo(left, top);
+  ctx.stroke();
+
+  // battery symbol
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(left - 12, battTop + 6);
+  ctx.lineTo(left + 12, battTop + 6);
+  ctx.stroke();
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(left - 7, battBottom - 6);
+  ctx.lineTo(left + 7, battBottom - 6);
+  ctx.stroke();
+
+  ctx.fillStyle = '#4a5872';
+  ctx.font = '12px "IBM Plex Mono", monospace';
+  ctx.fillText('+', left - 22, battTop + 10);
+  ctx.fillText(getV().toFixed(1) + 'V', left - 34, (top + bottom) / 2 + 4);
+
+  // resistors along top wire, evenly spaced
+  const n = resistors.length;
+  const spacing = (right - left) / (n + 1);
+  ctx.strokeStyle = '#16233b';
+  ctx.lineWidth = 2.5;
+
+  resistors.forEach((r, i) => {
+    const cx = left + spacing * (i + 1);
+    const zw = 44, zh = 12;
+    ctx.beginPath();
+    ctx.moveTo(cx - zw / 2, top);
+    ctx.lineTo(cx - zw / 3, top - zh);
+    ctx.lineTo(cx - zw / 6, top + zh);
+    ctx.lineTo(cx, top - zh);
+    ctx.lineTo(cx + zw / 6, top + zh);
+    ctx.lineTo(cx + zw / 3, top - zh);
+    ctx.lineTo(cx + zw / 2, top);
+    ctx.stroke();
+
+    ctx.fillStyle = '#2f8f82';
+    ctx.font = '12px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`R${i + 1}: ${r.ohms}\u03A9`, cx, top - zh - 8);
+  });
+  ctx.textAlign = 'left';
+
+  // current flow dots
+  const current = getCurrent();
+  const speed = Math.min(Math.max(current * 40, 0.4), 4);
+  dotOffset = (dotOffset + speed) % 60;
+
+  const perimeter = [
+    [left, battBottom, left, bottom],
+    [left, bottom, right, bottom],
+    [right, bottom, right, top],
+    [right, top, left, top],
+    [left, top, left, battTop],
+  ];
+  let dist = dotOffset;
+  ctx.fillStyle = '#e2a73b';
+  perimeter.forEach(([x1, y1, x2, y2]) => {
+    const segLen = Math.hypot(x2 - x1, y2 - y1);
+    for (let d = dist % 24; d < segLen; d += 24) {
+      const t = d / segLen;
+      const x = x1 + (x2 - x1) * t;
+      const y = y1 + (y2 - y1) * t;
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}
+
+function update() {
+  voltageVal.textContent = getV().toFixed(1) + ' V';
+  renderFormulas();
+}
+
+voltageSlider.addEventListener('input', update);
+addBtn.addEventListener('click', () => {
+  if (resistors.length >= MAX_RESISTORS) return;
+  resistors.push({ id: nextId++, ohms: 220 });
+  renderControls();
+  update();
+});
+
+function loop() {
+  drawCircuit();
+  requestAnimationFrame(loop);
+}
+
+renderControls();
+update();
+loop();
+</script>
+</body>
+</html>
