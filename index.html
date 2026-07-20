@@ -53,7 +53,50 @@
     padding: 20px;
   }
 
-  canvas { width: 100%; height: auto; display: block; }
+  /* --- zoom stage: fixed aspect ratio so it never collapses, both canvases always absolute --- */
+  .stage {
+    position: relative;
+    overflow: hidden;
+    border-radius: 3px;
+    aspect-ratio: 640 / 300;
+    background: var(--paper);
+  }
+  .stage canvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    display: block;
+    transition: transform 0.65s cubic-bezier(.2,.7,.3,1), opacity 0.55s ease;
+  }
+  .stage.zoomed #circuit {
+    transform: scale(7);
+    opacity: 0;
+    pointer-events: none;
+  }
+  #tube-canvas {
+    opacity: 0;
+    transform: scale(0.12);
+    pointer-events: none;
+  }
+  .stage.zoomed #tube-canvas {
+    opacity: 1;
+    transform: scale(1);
+    pointer-events: auto;
+  }
+
+  .zoom-hint {
+    font-size: 12px; color: var(--ink-soft); margin: 8px 0 0;
+    font-family: 'IBM Plex Mono', monospace;
+  }
+
+  .back-btn {
+    position: absolute; top: 10px; left: 10px; z-index: 5;
+    background: var(--ink); color: #fff; border: none; border-radius: 3px;
+    padding: 6px 12px; font-family: 'IBM Plex Sans', sans-serif; font-size: 12.5px;
+    cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 0.3s ease;
+  }
+  .stage.zoomed .back-btn { opacity: 1; pointer-events: auto; }
+  .back-btn:hover { background: var(--ink-soft); }
 
   .controls { margin-top: 18px; }
   .row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
@@ -114,12 +157,18 @@
   <header>
     <p class="eyebrow">Series circuit lab</p>
     <h1>Educational circuit simulator</h1>
-    <p class="sub">Build a series circuit and watch the formulas solve themselves, one substituted number at a time.</p>
+    <p class="sub">Build a series circuit and watch the formulas solve themselves, one substituted number at a time. Click anywhere on the wire loop to zoom into the actual electrons moving through it.</p>
   </header>
 
   <div class="layout">
     <div class="card">
-      <canvas id="circuit" width="640" height="300"></canvas>
+      <div class="stage" id="stage">
+        <canvas id="circuit" width="640" height="300"></canvas>
+        <canvas id="tube-canvas" width="640" height="300"></canvas>
+        <button class="back-btn" id="back-btn">&larr; Zoom out</button>
+      </div>
+      <p class="zoom-hint">Click a resistor above to zoom into its atomic lattice and watch electrons drift through it. While zoomed, dragging that resistor's slider updates the lattice live.</p>
+
       <div class="controls">
         <div class="row">
           <label for="voltage">Source (V)</label>
@@ -171,76 +220,28 @@ const eqCurrent = document.getElementById('eq-current');
 const powerList = document.getElementById('power-list');
 
 let dotOffset = 0;
+let geo = null; // wire loop geometry, recomputed each draw, reused for click detection
 
 function getV() { return parseFloat(voltageSlider.value); }
 function getRtotal() { return resistors.reduce((sum, r) => sum + r.ohms, 0); }
 function getCurrent() { return getV() / getRtotal(); }
-
 function fmt(n, d) { return Number(n.toFixed(d)); }
 
-function renderControls() {
-  resistorList.innerHTML = '';
-  resistors.forEach((r, i) => {
-    const row = document.createElement('div');
-    row.className = 'resistor-row';
-    row.innerHTML = `
-      <span class="tag">R${i + 1}</span>
-      <input type="range" min="10" max="2000" step="10" value="${r.ohms}" data-id="${r.id}">
-      <span class="val">${r.ohms} &Omega;</span>
-      <button class="remove-btn" data-id="${r.id}" ${resistors.length <= MIN_RESISTORS ? 'disabled' : ''}>&times;</button>
-    `;
-    resistorList.appendChild(row);
-  });
-
-  resistorList.querySelectorAll('input[type="range"]').forEach(input => {
-    input.addEventListener('input', e => {
-      const id = parseInt(e.target.dataset.id);
-      resistors.find(r => r.id === id).ohms = parseInt(e.target.value);
-      update();
-    });
-  });
-  resistorList.querySelectorAll('.remove-btn').forEach(btn => {
-    btn.addEventListener('click', e => {
-      if (resistors.length <= MIN_RESISTORS) return;
-      const id = parseInt(e.target.dataset.id);
-      resistors = resistors.filter(r => r.id !== id);
-      renderControls();
-      update();
-    });
-  });
-
-  addBtn.disabled = resistors.length >= MAX_RESISTORS;
-}
-
-function renderFormulas() {
-  const v = getV();
-  const rtotal = getRtotal();
-  const current = getCurrent();
-
-  const sumStr = resistors.map((r, i) => `<span class="num">${r.ohms}</span>`).join(' + ');
-  eqRtotal.innerHTML = `R_total = ${sumStr} = <span class="result">${fmt(rtotal, 0)} &Omega;</span>`;
-
-  eqCurrent.innerHTML = `I = V / R_total = <span class="num">${fmt(v, 1)}</span> / <span class="num">${fmt(rtotal, 0)}</span> = <span class="result">${fmt(current * 1000, 1)} mA</span>`;
-
-  powerList.innerHTML = resistors.map((r, i) => {
-    const p = current * current * r.ohms;
-    return `<div class="power-row"><span>P (R${i + 1}, ${r.ohms}&Omega;)</span><span>${fmt(p * 1000, 1)} mW</span></div>`;
-  }).join('');
-}
-
+// ---------------------------------------------------------
+// MAIN CIRCUIT DRAWING
+// ---------------------------------------------------------
 function drawCircuit() {
   const w = canvas.width, h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
   const left = 90, right = w - 40, top = 60, bottom = h - 40;
+  const battTop = (top + bottom) / 2 - 22;
+  const battBottom = (top + bottom) / 2 + 22;
+  geo = { left, right, top, bottom, battTop, battBottom };
 
   ctx.strokeStyle = '#16233b';
   ctx.lineWidth = 2.5;
   ctx.lineCap = 'round';
-
-  // battery gap on left wire
-  const battTop = (top + bottom) / 2 - 22;
-  const battBottom = (top + bottom) / 2 + 22;
 
   ctx.beginPath();
   ctx.moveTo(left, top);
@@ -252,7 +253,6 @@ function drawCircuit() {
   ctx.lineTo(left, top);
   ctx.stroke();
 
-  // battery symbol
   ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.moveTo(left - 12, battTop + 6);
@@ -269,7 +269,6 @@ function drawCircuit() {
   ctx.fillText('+', left - 22, battTop + 10);
   ctx.fillText(getV().toFixed(1) + 'V', left - 34, (top + bottom) / 2 + 4);
 
-  // resistors along top wire, evenly spaced
   const n = resistors.length;
   const spacing = (right - left) / (n + 1);
   ctx.strokeStyle = '#16233b';
@@ -277,6 +276,7 @@ function drawCircuit() {
 
   resistors.forEach((r, i) => {
     const cx = left + spacing * (i + 1);
+    r._cx = cx; r._cy = top;
     const zw = 44, zh = 12;
     ctx.beginPath();
     ctx.moveTo(cx - zw / 2, top);
@@ -295,7 +295,6 @@ function drawCircuit() {
   });
   ctx.textAlign = 'left';
 
-  // current flow dots
   const current = getCurrent();
   const speed = Math.min(Math.max(current * 40, 0.4), 4);
   dotOffset = (dotOffset + speed) % 60;
@@ -322,6 +321,329 @@ function drawCircuit() {
   });
 }
 
+// ---------------------------------------------------------
+// CLICK-TO-ZOOM detection (resistors only)
+// ---------------------------------------------------------
+
+function findClickTarget(x, y) {
+  let nearest = null, nearestDist = 34;
+  resistors.forEach(r => {
+    const d = Math.hypot(x - r._cx, y - r._cy);
+    if (d < nearestDist) { nearestDist = d; nearest = r; }
+  });
+  return nearest ? { resistor: nearest } : null;
+}
+
+// ---------------------------------------------------------
+// TUBE VIEW (electron drift diagram)
+// ---------------------------------------------------------
+const stage = document.getElementById('stage');
+const tubeCanvas = document.getElementById('tube-canvas');
+const tubeCtx = tubeCanvas.getContext('2d');
+const backBtn = document.getElementById('back-btn');
+
+let zoomed = false;
+let tubeTargetResistorId = null; // null = zoomed into a plain wire segment
+let tubeIons = [];      // { baseX, baseY, x, y, flash, alpha, removing }
+let tubeElectrons = [];
+
+// These match the cylinder's actual drawn bounds exactly (see drawTube),
+// so atoms and electrons can never end up positioned outside what's visible.
+const TUBE_CY_LEFT = 70, TUBE_CY_TOP = 45;
+function tubeCyRight() { return tubeCanvas.width - 50; }
+function tubeCyBottom() { return tubeCanvas.height - 25; }
+
+function ionSpecsFor(target) {
+  // Linear scaling across the resistor's full 10-2000Ω slider range, so
+  // moving the slider is always visibly reflected in the atom count --
+  // not just once resistance crosses some high threshold.
+  const cols = target
+    ? Math.min(12, Math.max(3, 3 + Math.round((target.ohms - 10) / 1990 * 9)))
+    : 3;
+  const rows = 4;
+  const padX = 20, padY = 20;
+  const left = TUBE_CY_LEFT + padX, right = tubeCyRight() - padX;
+  const top = TUBE_CY_TOP + padY, bottom = tubeCyBottom() - padY;
+  const specs = [];
+  for (let i = 0; i < cols; i++) {
+    for (let j = 0; j < rows; j++) {
+      specs.push({
+        x: left + ((right - left) / (cols - 1 || 1)) * i,
+        y: top + ((bottom - top) / (rows - 1 || 1)) * j
+      });
+    }
+  }
+  return specs;
+}
+
+// Reconciles the live ion lattice toward the resistance-appropriate count,
+// fading new atoms in and old ones out instead of snapping instantly.
+function syncTubeLattice(target) {
+  const desired = ionSpecsFor(target);
+  tubeIons.forEach(ion => { ion.removing = true; });
+
+  desired.forEach(spec => {
+    const match = tubeIons.find(ion => ion.removing &&
+      Math.hypot(ion.baseX - spec.x, ion.baseY - spec.y) < 22);
+    if (match) {
+      match.removing = false;
+      match.baseX = spec.x;
+      match.baseY = spec.y;
+      match.x = spec.x;
+      match.y = spec.y;
+    } else {
+      tubeIons.push({
+        baseX: spec.x, baseY: spec.y,
+        x: spec.x, y: spec.y,
+        flash: 0, alpha: 0, removing: false
+      });
+    }
+  });
+}
+
+function initTube(target) {
+  tubeTargetResistorId = target ? target.id : null;
+  tubeIons = [];
+  syncTubeLattice(target);
+
+  tubeElectrons = [];
+  const padX = 20, padY = 20;
+  const left = TUBE_CY_LEFT + padX, right = tubeCyRight() - padX;
+  const top = TUBE_CY_TOP + padY, bottom = tubeCyBottom() - padY;
+  for (let k = 0; k < 22; k++) {
+    tubeElectrons.push({
+      x: left + Math.random() * (right - left),
+      y: top + Math.random() * (bottom - top),
+      vx: (Math.random() - 0.5) * 2,
+      vy: (Math.random() - 0.5) * 2,
+      trail: []
+    });
+  }
+}
+
+function updateTube() {
+  if (!zoomed) return;
+
+  // fade ions in/out toward their target state, drop fully-faded removed ions
+  tubeIons.forEach(ion => {
+    if (ion.removing) ion.alpha = Math.max(0, ion.alpha - 0.07);
+    else ion.alpha = Math.min(1, ion.alpha + 0.07);
+  });
+  tubeIons = tubeIons.filter(ion => !(ion.removing && ion.alpha <= 0));
+
+  const current = getCurrent();
+  const driftSpeed = Math.min(Math.max(current * 260, 0.15), 1.1);
+  const padX = 20, padY = 20;
+  const left = TUBE_CY_LEFT + padX, right = tubeCyRight() - padX;
+  const top = TUBE_CY_TOP + padY, bottom = tubeCyBottom() - padY;
+
+  tubeElectrons.forEach(e => {
+    e.vx += (Math.random() - 0.5) * 0.4;
+    e.vy += (Math.random() - 0.5) * 0.4;
+    const speed = Math.hypot(e.vx, e.vy);
+    const maxThermal = 1.5;
+    if (speed > maxThermal) { e.vx = e.vx / speed * maxThermal; e.vy = e.vy / speed * maxThermal; }
+
+    e.x += e.vx + driftSpeed; // net drift to the right
+    e.y += e.vy;
+
+    let wrapped = false;
+    if (e.y < top) { e.y = bottom; wrapped = true; }
+    if (e.y > bottom) { e.y = top; wrapped = true; }
+    if (e.x > right + 10) { e.x = left; wrapped = true; }
+
+    if (wrapped) {
+      e.trail = []; // prevents a stray line connecting the old and new positions
+    } else {
+      e.trail.push({ x: e.x, y: e.y });
+      if (e.trail.length > 6) e.trail.shift();
+    }
+
+    tubeIons.forEach(ion => {
+      if (ion.alpha < 0.5) return; // don't collide with atoms still fading in
+      const d = Math.hypot(e.x - ion.x, e.y - ion.y);
+      if (d < 11) {
+        const angle = Math.random() * Math.PI * 2;
+        e.vx = Math.cos(angle) * 1.4;
+        e.vy = Math.sin(angle) * 1.4;
+        const nx = (e.x - ion.x) / (d || 1), ny = (e.y - ion.y) / (d || 1);
+        e.x = ion.x + nx * 14;
+        e.y = ion.y + ny * 14;
+        ion.flash = 8;
+        e.trail.push({ x: e.x, y: e.y });
+      }
+    });
+  });
+
+  tubeIons.forEach(ion => { if (ion.flash > 0) ion.flash--; });
+}
+
+function drawTube() {
+  if (!zoomed) return;
+  const w = tubeCanvas.width, h = tubeCanvas.height;
+  tubeCtx.clearRect(0, 0, w, h);
+  tubeCtx.fillStyle = '#eef2f1';
+  tubeCtx.fillRect(0, 0, w, h);
+
+  const cyLeft = TUBE_CY_LEFT, cyRight = tubeCyRight(), cyTop = TUBE_CY_TOP, cyBottom = tubeCyBottom();
+  const rx = 18, ry = (cyBottom - cyTop) / 2;
+  const cyMidY = (cyTop + cyBottom) / 2;
+
+  tubeCtx.strokeStyle = '#16233b';
+  tubeCtx.lineWidth = 2;
+  tubeCtx.beginPath();
+  tubeCtx.moveTo(cyLeft, cyTop);
+  tubeCtx.lineTo(cyRight, cyTop);
+  tubeCtx.moveTo(cyLeft, cyBottom);
+  tubeCtx.lineTo(cyRight, cyBottom);
+  tubeCtx.stroke();
+
+  tubeCtx.beginPath();
+  tubeCtx.ellipse(cyRight, cyMidY, rx, ry, 0, 0, Math.PI * 2);
+  tubeCtx.stroke();
+
+  tubeCtx.save();
+  tubeCtx.setLineDash([4, 4]);
+  tubeCtx.beginPath();
+  tubeCtx.ellipse(cyLeft, cyMidY, rx, ry, 0, 0, Math.PI * 2);
+  tubeCtx.stroke();
+  tubeCtx.restore();
+
+  tubeCtx.save();
+  tubeCtx.beginPath();
+  tubeCtx.rect(cyLeft, cyTop, cyRight - cyLeft, cyBottom - cyTop);
+  tubeCtx.clip();
+
+  // atoms: halo + nucleus, matching the reference image's style, in the site's amber palette
+  tubeIons.forEach(ion => {
+    tubeCtx.globalAlpha = ion.alpha;
+    const flashBoost = ion.flash > 0 ? 1.3 : 1;
+    tubeCtx.beginPath();
+    tubeCtx.arc(ion.x, ion.y, 11 * flashBoost, 0, Math.PI * 2);
+    tubeCtx.fillStyle = 'rgba(226,167,59,0.35)'; // halo
+    tubeCtx.fill();
+    tubeCtx.beginPath();
+    tubeCtx.arc(ion.x, ion.y, 6 * flashBoost, 0, Math.PI * 2);
+    tubeCtx.fillStyle = ion.flash > 0 ? '#f2c14e' : '#8a5f14'; // nucleus
+    tubeCtx.fill();
+  });
+  tubeCtx.globalAlpha = 1;
+
+  tubeElectrons.forEach(e => {
+    if (e.trail.length > 1) {
+      tubeCtx.beginPath();
+      tubeCtx.moveTo(e.trail[0].x, e.trail[0].y);
+      for (let i = 1; i < e.trail.length; i++) tubeCtx.lineTo(e.trail[i].x, e.trail[i].y);
+      tubeCtx.strokeStyle = 'rgba(47,143,130,0.55)';
+      tubeCtx.lineWidth = 1.5;
+      tubeCtx.stroke();
+    }
+    tubeCtx.beginPath();
+    tubeCtx.arc(e.x, e.y, 3, 0, Math.PI * 2);
+    tubeCtx.fillStyle = '#1a5750';
+    tubeCtx.fill();
+  });
+
+  tubeCtx.restore();
+
+  tubeCtx.textAlign = 'left';
+
+  const target = resistors.find(r => r.id === tubeTargetResistorId);
+  const label = target ? `R (${target.ohms}\u03A9)` : 'plain wire segment';
+  tubeCtx.fillStyle = '#4a5872';
+  tubeCtx.font = '12px "IBM Plex Mono", monospace';
+  tubeCtx.fillText(label + ' \u2014 more atoms = more collisions = more heat', 14, 24);
+}
+
+// ---------------------------------------------------------
+// ZOOM TRANSITION
+// ---------------------------------------------------------
+canvas.addEventListener('click', (e) => {
+  if (zoomed) return;
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  const scaleY = canvas.height / rect.height;
+  const x = (e.clientX - rect.left) * scaleX;
+  const y = (e.clientY - rect.top) * scaleY;
+
+  const hit = findClickTarget(x, y);
+  if (!hit) return;
+
+  const originXPct = (x / canvas.width) * 100;
+  const originYPct = (y / canvas.height) * 100;
+  canvas.style.transformOrigin = `${originXPct}% ${originYPct}%`;
+  tubeCanvas.style.transformOrigin = `${originXPct}% ${originYPct}%`;
+
+  initTube(hit.resistor);
+  zoomed = true;
+  stage.classList.add('zoomed');
+});
+
+backBtn.addEventListener('click', () => {
+  zoomed = false;
+  stage.classList.remove('zoomed');
+});
+
+// ---------------------------------------------------------
+// CONTROLS
+// ---------------------------------------------------------
+function renderControls() {
+  resistorList.innerHTML = '';
+  resistors.forEach((r, i) => {
+    const row = document.createElement('div');
+    row.className = 'resistor-row';
+    row.innerHTML = `
+      <span class="tag">R${i + 1}</span>
+      <input type="range" min="10" max="2000" step="10" value="${r.ohms}" data-id="${r.id}">
+      <span class="val">${r.ohms} &Omega;</span>
+      <button class="remove-btn" data-id="${r.id}" ${resistors.length <= MIN_RESISTORS ? 'disabled' : ''}>&times;</button>
+    `;
+    resistorList.appendChild(row);
+  });
+
+  resistorList.querySelectorAll('input[type="range"]').forEach(input => {
+    input.addEventListener('input', e => {
+      const id = parseInt(e.target.dataset.id);
+      const r = resistors.find(r => r.id === id);
+      r.ohms = parseInt(e.target.value);
+      // live-update the atom lattice if this is the resistor currently zoomed into
+      if (zoomed && tubeTargetResistorId === id) syncTubeLattice(r);
+      update();
+    });
+  });
+  resistorList.querySelectorAll('.remove-btn').forEach(btn => {
+    btn.addEventListener('click', e => {
+      if (resistors.length <= MIN_RESISTORS) return;
+      const id = parseInt(e.target.dataset.id);
+      resistors = resistors.filter(r => r.id !== id);
+      if (zoomed && tubeTargetResistorId === id) {
+        zoomed = false;
+        stage.classList.remove('zoomed');
+      }
+      renderControls();
+      update();
+    });
+  });
+
+  addBtn.disabled = resistors.length >= MAX_RESISTORS;
+}
+
+function renderFormulas() {
+  const v = getV();
+  const rtotal = getRtotal();
+  const current = getCurrent();
+
+  const sumStr = resistors.map((r) => `<span class="num">${r.ohms}</span>`).join(' + ');
+  eqRtotal.innerHTML = `R_total = ${sumStr} = <span class="result">${fmt(rtotal, 0)} &Omega;</span>`;
+
+  eqCurrent.innerHTML = `I = V / R_total = <span class="num">${fmt(v, 1)}</span> / <span class="num">${fmt(rtotal, 0)}</span> = <span class="result">${fmt(current * 1000, 1)} mA</span>`;
+
+  powerList.innerHTML = resistors.map((r, i) => {
+    const p = current * current * r.ohms;
+    return `<div class="power-row"><span>P (R${i + 1}, ${r.ohms}&Omega;)</span><span>${fmt(p * 1000, 1)} mW</span></div>`;
+  }).join('');
+}
+
 function update() {
   voltageVal.textContent = getV().toFixed(1) + ' V';
   renderFormulas();
@@ -337,6 +659,8 @@ addBtn.addEventListener('click', () => {
 
 function loop() {
   drawCircuit();
+  updateTube();
+  drawTube();
   requestAnimationFrame(loop);
 }
 
